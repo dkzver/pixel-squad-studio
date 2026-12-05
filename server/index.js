@@ -97,11 +97,13 @@ app.post('/api/logout', (_req, res) => {
 
 app.post('/api/images/generate', requireAuth, async (req, res) => {
   const provider = String(req.body?.provider || 'openai');
-  if (!['openai', 'cloudflare'].includes(provider)) return res.status(400).json({ error: 'Выберите серверного провайдера.' });
-  const missing = provider === 'openai' ? !process.env.OPENAI_API_KEY : (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN);
+  if (!['openai', 'cloudflare', 'pollinations'].includes(provider)) return res.status(400).json({ error: 'Выберите серверного провайдера.' });
+  const missing = provider === 'openai' ? !process.env.OPENAI_API_KEY : provider === 'cloudflare' ? (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN) : !process.env.POLLINATIONS_API_KEY;
   if (missing) return res.status(503).json({ error: provider === 'cloudflare'
-    ? 'Cloudflare не подключён: задайте CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN в Render.'
-    : 'OpenAI не подключён: задайте OPENAI_API_KEY в Render.' });
+    ? 'Cloudflare Workers AI не подключён: задайте CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN в Render. На Free-плане доступна дневная квота.'
+    : provider === 'pollinations'
+      ? 'Pollinations не подключён: создайте API key на enter.pollinations.ai и задайте POLLINATIONS_API_KEY в Render. Проверьте бесплатный баланс/квоту аккаунта.'
+      : 'OpenAI не подключён: задайте OPENAI_API_KEY в Render.' });
   const ip = req.ip;
   const now = Date.now();
   const recent = (imageAttempts.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
@@ -140,6 +142,32 @@ app.post('/api/images/generate', requireAuth, async (req, res) => {
       }
       encoded = result.result?.image;
       mimeType = 'image/jpeg';
+    } else if (provider === 'pollinations') {
+      const model = process.env.POLLINATIONS_IMAGE_MODEL || 'black-forest-labs/flux.1-schnell';
+      const url = new URL('https://gen.pollinations.ai/image/' + encodeURIComponent(prompt));
+      url.searchParams.set('model', model);
+      url.searchParams.set('width', '1024');
+      url.searchParams.set('height', '1024');
+      url.searchParams.set('safe', 'true');
+      response = await fetch(url, {
+        headers: { Authorization: 'Bearer ' + process.env.POLLINATIONS_API_KEY, Accept: 'image/*' },
+        signal: AbortSignal.timeout(180000)
+      });
+      if (!response.ok) {
+        const providerMessage = await response.text().catch(() => '');
+        console.error('Pollinations image provider returned status', response.status);
+        return res.status(response.status === 429 ? 429 : 502).json({ error: response.status === 401 || response.status === 403
+          ? 'Pollinations отклонил ключ или модель. Проверьте API key и доступ к модели.'
+          : response.status === 429 ? 'Pollinations временно ограничил запросы или закончился доступный баланс.'
+          : 'Pollinations не смог сгенерировать изображение. Попробуйте позже.' });
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.startsWith('image/')) return res.status(502).json({ error: 'Pollinations вернул не изображение.' });
+      const buffer = Buffer.from(await response.arrayBuffer());
+      if (!buffer.length || buffer.length > 12 * 1024 * 1024) return res.status(502).json({ error: 'Размер изображения не поддерживается.' });
+      const mediaId = crypto.randomUUID();
+      await saveMedia(mediaId, contentType.split(';')[0], buffer);
+      return res.json({ imageUrl: '/api/media/' + mediaId, provider });
     } else {
       response = await fetch('https://api.openai.com/v1/images/generations', {
         method: 'POST',
