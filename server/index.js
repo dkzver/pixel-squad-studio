@@ -41,7 +41,7 @@ const seed = {
 };
 
 app.disable('x-powered-by');
-app.use(express.json({ limit: '2mb' }));
+app.use(express.json({ limit: '16mb' }));
 
 const cookieName = 'pixel_squad_session';
 const sessionTtl = 7 * 24 * 60 * 60;
@@ -128,7 +128,7 @@ app.post('/api/images/generate', requireAuth, async (req, res) => {
     if (provider === 'cloudflare') {
       const account = encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID);
       const model = process.env.CLOUDFLARE_IMAGE_MODEL || '@cf/black-forest-labs/flux-1-schnell';
-      response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${encodeURIComponent(model)}`, {
+      response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${model}`, {
         method: 'POST',
         headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
         body: JSON.stringify({ prompt: prompt.slice(0, 2048), steps: 4 })
@@ -168,6 +168,23 @@ app.post('/api/images/generate', requireAuth, async (req, res) => {
   } catch (error) {
     console.error('Image generation failed:', error.message);
     res.status(500).json({ error: 'Ошибка генерации или сохранения изображения.' });
+  }
+});
+
+app.post('/api/media/import', requireAuth, async (req, res) => {
+  const value = String(req.body?.dataUrl || '');
+  const match = value.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return res.status(400).json({ error: 'Поддерживаются PNG, JPEG и WebP.' });
+  if (match[2].length > 12 * 1024 * 1024) return res.status(413).json({ error: 'Изображение слишком большое.' });
+  try {
+    const buffer = Buffer.from(match[2], 'base64');
+    if (!buffer.length || buffer.length > 9 * 1024 * 1024) return res.status(413).json({ error: 'Изображение слишком большое.' });
+    const id = crypto.randomUUID();
+    await saveMedia(id, match[1], buffer);
+    res.json({ imageUrl: '/api/media/' + id });
+  } catch (error) {
+    console.error('Media import failed:', error.message);
+    res.status(500).json({ error: 'Не удалось сохранить изображение.' });
   }
 });
 
