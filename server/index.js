@@ -95,6 +95,85 @@ app.post('/api/logout', (_req, res) => {
   res.json({ authenticated: false });
 });
 
+const textProviderConfig = {
+  gemini: { label: 'Google Gemini', env: 'GEMINI_API_KEY' },
+  groq: { label: 'Groq', env: 'GROQ_API_KEY' },
+  openrouter: { label: 'OpenRouter', env: 'OPENROUTER_API_KEY' },
+  cloudflare: { label: 'Cloudflare Workers AI', env: 'CLOUDFLARE_API_TOKEN' }
+};
+app.get('/api/ai/providers', requireAuth, (_req, res) => {
+  res.json({
+    text: Object.entries(textProviderConfig).map(([id, item]) => ({ id, label: item.label, configured: !!process.env[item.env] && (id !== 'cloudflare' || !!process.env.CLOUDFLARE_ACCOUNT_ID) })),
+    images: [
+      { id: 'cloudflare', label: 'Cloudflare FLUX', configured: !!process.env.CLOUDFLARE_ACCOUNT_ID && !!process.env.CLOUDFLARE_API_TOKEN },
+      { id: 'pollinations', label: 'Pollinations', configured: !!process.env.POLLINATIONS_API_KEY },
+      { id: 'openai', label: 'OpenAI', configured: !!process.env.OPENAI_API_KEY }
+    ]
+  });
+});
+async function callTextProvider(provider, prompt) {
+  const model = process.env[(provider === 'gemini' ? 'GEMINI' : provider === 'groq' ? 'GROQ' : provider === 'openrouter' ? 'OPENROUTER' : 'CLOUDFLARE') + '_TEXT_MODEL'];
+  if (provider === 'gemini') {
+    const key = process.env.GEMINI_API_KEY;
+    if (!key) throw new Error('Не задан GEMINI_API_KEY');
+    const selected = model || 'gemini-2.5-flash';
+    const response = await fetch('https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(selected) + ':generateContent?key=' + encodeURIComponent(key), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.85 } }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error?.message || 'Gemini API error ' + response.status);
+    return result.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+  }
+  if (provider === 'groq' || provider === 'openrouter') {
+    const key = process.env[provider === 'groq' ? 'GROQ_API_KEY' : 'OPENROUTER_API_KEY'];
+    if (!key) throw new Error('Не задан API-ключ ' + provider);
+    const base = provider === 'groq' ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
+    const selected = model || (provider === 'groq' ? 'llama-3.3-70b-versatile' : 'meta-llama/llama-3.3-70b-instruct:free');
+    const response = await fetch(base, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://pixel-squad-studio-app-6570.onrender.com', 'X-Title': 'Pixel Squad Studio' } : {}) },
+      body: JSON.stringify({ model: selected, messages: [{ role: 'user', content: prompt }], temperature: 0.85 }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(result.error?.message || provider + ' API error ' + response.status);
+    return result.choices?.[0]?.message?.content?.trim() || '';
+  }
+  if (provider === 'cloudflare') {
+    if (!process.env.CLOUDFLARE_API_TOKEN || !process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error('Cloudflare Workers AI не настроен');
+    const selected = model || '@cf/meta/llama-3.1-8b-instruct';
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + '/ai/run/' + encodeURIComponent(selected), {
+      method: 'POST', headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messages: [{ role: 'system', content: 'You are a professional comic book writer. Return useful, structured creative text.' }, { role: 'user', content: prompt }] }),
+      signal: AbortSignal.timeout(90000)
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || result.success === false) throw new Error(result.errors?.[0]?.message || 'Cloudflare API error ' + response.status);
+    return result.result?.response || result.result?.output || '';
+  }
+  throw new Error('Неизвестный текстовый провайдер');
+}
+app.post('/api/ai/text', requireAuth, async (req, res) => {
+  const task = String(req.body?.task || 'story');
+  const provider = String(req.body?.provider || 'auto');
+  const prompt = String(req.body?.prompt || '').slice(0, 12000);
+  if (!['story', 'frame_prompt', 'dialogue', 'scene_breakdown'].includes(task)) return res.status(400).json({ error: 'Неизвестная задача генерации.' });
+  if (!prompt.trim()) return res.status(400).json({ error: 'Добавьте описание задачи.' });
+  const order = provider === 'auto' ? ['gemini', 'groq', 'openrouter', 'cloudflare'] : [provider];
+  if (order.some(id => !textProviderConfig[id])) return res.status(400).json({ error: 'Неизвестный текстовый провайдер.' });
+  const errors = [];
+  for (const id of order) {
+    if (!process.env[textProviderConfig[id].env] || (id === 'cloudflare' && !process.env.CLOUDFLARE_ACCOUNT_ID)) { errors.push(textProviderConfig[id].label + ': ключ не настроен'); continue; }
+    try {
+      const text = await callTextProvider(id, prompt);
+      if (!text) throw new Error('Модель вернула пустой ответ');
+      return res.json({ text, provider: id, fallback: errors.length > 0 });
+    } catch (error) { errors.push(textProviderConfig[id].label + ': ' + error.message); }
+  }
+  res.status(502).json({ error: 'Не удалось получить ответ от текстовых моделей. ' + errors.join(' | ') });
+});
+
 app.post('/api/images/generate', requireAuth, async (req, res) => {
   const provider = String(req.body?.provider || 'openai');
   if (!['openai', 'cloudflare', 'pollinations'].includes(provider)) return res.status(400).json({ error: 'Выберите серверного провайдера.' });
