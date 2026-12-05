@@ -15,6 +15,7 @@ function App() {
   const [loginError,setLoginError]=useState('');
   const [loggingIn,setLoggingIn]=useState(false);
   const [generatingFrames,setGeneratingFrames]=useState({});
+  const [imageProvider,setImageProvider]=useState('perchance');
   const story=data.stories[0] || {title:'',summary:'',status:'Идея'};
   useEffect(()=>{
     fetch('/api/session').then(r=>r.json()).then(async s=>{
@@ -56,13 +57,56 @@ function App() {
   const total=useMemo(()=>data.shots.reduce((n,s)=>n+Number(s.duration||0),0),[data.shots]);
   function addCharacter(){const c={id:crypto.randomUUID(),name:'Новый персонаж',color:'#9fa8da',role:'Роль',trait:'Характер'};update('characters',[...data.characters,c]);setEditing(c.id)}
   function addFrame(){update('frames',[...data.frames,{id:crypto.randomUUID(),description:'Новый кадр',duration:3,imageUrl:''}])}
+  function framePrompt(frame){
+    const story=data.stories?.[0];
+    const cast=(data.characters||[]).map(c=>`${c.name}: ${c.role}; ${c.trait}`).join('; ');
+    return [
+      'Premium stylized 3D animated comic illustration, cinematic lighting, expressive character acting, clean composition, consistent character design.',
+      'Single comic panel only. No text, captions, speech bubbles or watermark.',
+      story?.title?'Episode: '+story.title:'',
+      cast?'Character guide: '+cast:'',
+      'Scene: '+String(frame.description||'').slice(0,1500)
+    ].filter(Boolean).join('\n\n');
+  }
+  async function generatePerchance(frame){
+    const id='pss-'+crypto.randomUUID();
+    const params=new URLSearchParams({prompt:framePrompt(frame),format:'json',id,resolution:'768x768'});
+    return await new Promise((resolve,reject)=>{
+      let iframe;
+      const cleanup=()=>{window.removeEventListener('message',onMessage);if(iframe)iframe.remove();clearTimeout(timeout)};
+      const timeout=setTimeout(()=>{cleanup();reject(Error('Perchance не ответил. Попробуйте ещё раз или выберите другой провайдер.'))},180000);
+      const onMessage=e=>{
+        if(e.origin!=='https://perchance.org')return;
+        const d=e.data||{};
+        if(d.api!=='perchance-image-api'||!d.result||d.result.id!==id)return;
+        cleanup();
+        if(!d.result.ok)return reject(Error(d.result.error||'Perchance завершил генерацию с ошибкой.'));
+        if(d.result.url)return resolve(d.result.url);
+        if(d.result.dataUrl)return resolve(d.result.dataUrl);
+        reject(Error('Perchance не вернул ссылку на изображение.'));
+      };
+      window.addEventListener('message',onMessage);
+      iframe=document.createElement('iframe');
+      iframe.title='Perchance image generation';
+      iframe.setAttribute('aria-hidden','true');
+      iframe.style.cssText='position:fixed;width:1px;height:1px;opacity:0;pointer-events:none;left:-10px;bottom:-10px;border:0';
+      iframe.src='https://perchance.org/perchance-ai-api?'+params.toString();
+      document.body.appendChild(iframe);
+    });
+  }
   async function generateFrame(frame){
     setGeneratingFrames(s=>({...s,[frame.id]:true}));setError('');
     try{
-      const r=await fetch('/api/images/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({frameId:frame.id})});
-      const result=await r.json();
-      if(!r.ok)throw Error(result.error||'Не удалось сгенерировать изображение');
-      patch('frames',frame.id,{imageUrl:result.imageUrl});
+      let imageUrl;
+      if(imageProvider==='perchance'){
+        imageUrl=await generatePerchance(frame);
+      }else{
+        const r=await fetch('/api/images/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({frameId:frame.id,provider:imageProvider})});
+        const result=await r.json();
+        if(!r.ok)throw Error(result.error||'Не удалось сгенерировать изображение');
+        imageUrl=result.imageUrl;
+      }
+      patch('frames',frame.id,{imageUrl});
     }catch(e){setError(e.message)}
     finally{setGeneratingFrames(s=>({...s,[frame.id]:false}))}
   }
@@ -89,7 +133,7 @@ function App() {
 {page==='home'&&<><section className="hero"><div className="eyebrow">CURRENT EPISODE</div><h2>{story.title||'Новая история'}</h2><p>{story.summary||'Добавьте синопсис в разделе «Истории».'}</p><span className="tag">{story.status||'Идея'}</span></section><div className="stats">{[['Персонажи',data.characters.length],['Кадры комикса',data.frames.length],['Планы Reels',data.shots.length]].map(x=><div className="stat" key={x[0]}><strong>{x[1]}</strong><span>{x[0]}</span></div>)}</div><section className="panel"><h2>Производственный процесс</h2><div className="steps">{[['01','Библиотека персонажей','Референсы, цвета и характеры'],['02','История и комикс','Раскадровка — источник истины'],['03','Reels Studio','Адаптация кадров в вертикальное видео'],['04','Экспорт','Подготовка материалов к публикации']].map(x=><div className="step" key={x[0]}><b>{x[0]}</b><div><strong>{x[1]}</strong><small>{x[2]}</small></div></div>)}</div></section></>}
 {page==='characters'&&<section className="panel"><div className="sectionhead"><div><h2>Библиотека персонажей</h2><p>Цвет, роль и поведенческая особенность.</p></div><button onClick={addCharacter}>+ Персонаж</button></div><div className="cards">{data.characters.map(c=><article className="character" key={c.id}><div className="avatar" style={{background:c.color}}>{c.name.slice(0,1)}</div><div className="grow"><input value={c.name} onChange={e=>patch('characters',c.id,{name:e.target.value})}/><small>{c.role}</small><input value={c.trait} onChange={e=>patch('characters',c.id,{trait:e.target.value})}/><input aria-label="Цвет" type="color" value={c.color} onChange={e=>patch('characters',c.id,{color:e.target.value})}/></div><button className="remove" onClick={()=>update('characters',data.characters.filter(x=>x.id!==c.id))}>×</button></article>)}</div></section>}
 {page==='stories'&&<section className="panel narrow"><h2>История и сценарий</h2><label>Название<input value={story.title} onChange={e=>update('stories',[{...story,id:story.id||'main',title:e.target.value}])}/></label><label>Синопсис<textarea rows="6" value={story.summary} onChange={e=>update('stories',[{...story,id:story.id||'main',summary:e.target.value}])}/></label><label>Статус<select value={story.status||'Идея'} onChange={e=>update('stories',[{...story,id:story.id||'main',status:e.target.value}])}>{['Идея','В разработке','Готово'].map(s=><option key={s}>{s}</option>)}</select></label></section>}
-{page==='storyboard'&&<section className="panel"><div className="sectionhead"><div><h2>Раскадровка комикса</h2><p>Визуальный рассказ без текста и реплик внутри кадров.</p></div><button onClick={addFrame}>+ Добавить кадр</button></div><div className="frames">{data.frames.map((f,i)=><article className="frame" key={f.id}><b className="number">{String(i+1).padStart(2,'0')}</b><div className="grow"><textarea rows="3" value={f.description} onChange={e=>patch('frames',f.id,{description:e.target.value})}/><div className="frame-tools"><button className="ghost generate-button" disabled={!!generatingFrames[f.id]||!String(f.description||'').trim()} onClick={()=>generateFrame(f)}>{generatingFrames[f.id]?'Генерируем…':'✦ Сгенерировать изображение'}</button><small>По описанию кадра и библиотеке персонажей</small></div><small>Изображение: URL или ссылка на генерацию</small><input value={f.imageUrl||''} placeholder="https://… или /api/media/…" onChange={e=>patch('frames',f.id,{imageUrl:e.target.value})}/>{f.imageUrl&&<img className="frameimage" src={f.imageUrl} alt={'Кадр '+(i+1)}/>}</div><div className="frameend"><label>Секунды<input type="number" min="1" max="30" value={f.duration} onChange={e=>patch('frames',f.id,{duration:Number(e.target.value)})}/></label><button className="remove" onClick={()=>update('frames',data.frames.filter(x=>x.id!==f.id))}>Удалить</button></div></article>)}</div></section>}
+{page==='storyboard'&&<section className="panel"><div className="sectionhead"><div><h2>Раскадровка комикса</h2><p>Визуальный рассказ без текста и реплик внутри кадров.</p><label className="provider-select">Генератор изображений<select value={imageProvider} onChange={e=>setImageProvider(e.target.value)}><option value="perchance">Perchance — бесплатно, через сайт</option><option value="cloudflare">Cloudflare FLUX — бесплатная дневная квота</option><option value="openai">OpenAI — платный API</option></select></label></div><button onClick={addFrame}>+ Добавить кадр</button></div><div className="frames">{data.frames.map((f,i)=><article className="frame" key={f.id}><b className="number">{String(i+1).padStart(2,'0')}</b><div className="grow"><textarea rows="3" value={f.description} onChange={e=>patch('frames',f.id,{description:e.target.value})}/><div className="frame-tools"><button className="ghost generate-button" disabled={!!generatingFrames[f.id]||!String(f.description||'').trim()} onClick={()=>generateFrame(f)}>{generatingFrames[f.id]?'Генерируем…':'✦ Сгенерировать изображение'}</button><small>Провайдер: {imageProvider==='perchance'?'Perchance':imageProvider==='cloudflare'?'Cloudflare FLUX':'OpenAI'}</small></div><small>Изображение: URL или ссылка на генерацию</small><input value={f.imageUrl||''} placeholder="https://… или /api/media/…" onChange={e=>patch('frames',f.id,{imageUrl:e.target.value})}/>{f.imageUrl&&<img className="frameimage" src={f.imageUrl} alt={'Кадр '+(i+1)}/>}</div><div className="frameend"><label>Секунды<input type="number" min="1" max="30" value={f.duration} onChange={e=>patch('frames',f.id,{duration:Number(e.target.value)})}/></label><button className="remove" onClick={()=>update('frames',data.frames.filter(x=>x.id!==f.id))}>Удалить</button></div></article>)}</div></section>}
 {page==='reels'&&<section className="panel"><div className="sectionhead"><div><h2>Reels Studio</h2><p>Планы создаются из кадров комикса. Комикс остаётся источником содержания.</p></div><div className="toolbar"><button className="ghost" onClick={syncReels}>Обновить из комикса</button><button className="ghost" onClick={exportReelsCsv}>Экспорт CSV</button><button onClick={addShot}>+ План</button></div></div><div className="shots">{data.shots.map((s,i)=><article className="shot" key={s.id}><b className="number">{String(i+1).padStart(2,'0')}</b><div className="grow"><input value={s.title} onChange={e=>patch('shots',s.id,{title:e.target.value})}/><label className="frame-select">Кадр комикса<select value={s.frameId||''} onChange={e=>{const frame=data.frames.find(f=>f.id===e.target.value);patch('shots',s.id,{frameId:e.target.value,title:frame?.description||s.title,duration:frame?.duration||s.duration})}}><option value="">Не привязан</option>{data.frames.map((f,j)=><option key={f.id} value={f.id}>Кадр {j+1}: {f.description.slice(0,70)}</option>)}</select></label><div className="shotfields"><label>Длительность, сек.<input type="number" min="1" value={s.duration} onChange={e=>patch('shots',s.id,{duration:Number(e.target.value)})}/></label><label>Камера<input value={s.camera} onChange={e=>patch('shots',s.id,{camera:e.target.value})} placeholder="Push in"/></label><label>Звук<input value={s.sound} onChange={e=>patch('shots',s.id,{sound:e.target.value})} placeholder="Whoosh"/></label></div></div><button className="remove" onClick={()=>update('shots',data.shots.filter(x=>x.id!==s.id))}>×</button></article>)}</div><div className="total">Общая длительность: <strong>{total} сек.</strong> <span className="linked">{data.shots.filter(s=>s.frameId&&data.frames.some(f=>f.id===s.frameId)).length} / {data.shots.length} кадров связаны</span></div></section>}
 {page==='assets'&&<section className="panel"><div className="sectionhead"><div><h2>Библиотека материалов</h2><p>Список файлов и ссылок на рабочие ресурсы.</p></div><button onClick={()=>update('assets',[...data.assets,{id:crypto.randomUUID(),name:'Новый материал',url:''}])}>+ Материал</button></div>{data.assets.map(a=><div className="asset" key={a.id}><input value={a.name} onChange={e=>patch('assets',a.id,{name:e.target.value})}/><input value={a.url||''} placeholder="Ссылка на файл" onChange={e=>patch('assets',a.id,{url:e.target.value})}/><button className="remove" onClick={()=>update('assets',data.assets.filter(x=>x.id!==a.id))}>×</button></div>)}</section>}
 <footer>PIXEL SQUAD STUDIO <span>Данные проекта синхронизируются с сервером.</span></footer></main></div>;
