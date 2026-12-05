@@ -43,7 +43,8 @@ function App() {
   async function parseOrRepairJson(raw,task){
     try{return parseAiJson(raw)}catch(firstError){
       const repairPrompt='Repair this invalid or truncated JSON. Return ONLY complete valid JSON, no markdown or explanation. Preserve available content; if cut off, finish the structure reasonably. Task: '+task+'\nJSON:\n'+String(raw||'').slice(0,10000);
-      const repaired=await requestText(task,repairPrompt);
+      const apiTask=task.includes('кадр')||task.includes('раскадров')?'scene_breakdown':'story';
+      const repaired=await requestText(apiTask,repairPrompt);
       try{return parseAiJson(repaired.text)}catch(secondError){throw Error('Модель вернула некорректный JSON даже после попытки исправления. Повтори генерацию. '+secondError.message)}
     }
   }
