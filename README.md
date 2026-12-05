@@ -43,6 +43,10 @@ The Stories screen can draft a synopsis from an idea and convert it into comic f
 
 Free access and quotas are provider/account/region/model dependent and may change. The app does not promise unlimited free generations. Text generation is server-side and requires the selected provider's key.
 
+## Full screenplay workflow
+
+The Stories screen can generate a complete structured screenplay (not only a synopsis): logline, synopsis, genre, target audience, duration, 6–8 scenes, action, character dialogue, visual gag, punchline and transition. The screenplay is stored in the story record as editable text with its metadata. The storyboard generator then converts the screenplay into 8–14 sequential visual panels with scene and shot-type metadata. This workflow uses the configured text provider through `POST /api/ai/text`; a provider API key is required. Review generated creative content before production.
+
 ## AI image generation
 
 Storyboard frames support multiple image providers:
