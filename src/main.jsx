@@ -86,19 +86,33 @@ function App() {
     setAiBusy('breakdown');setError('');setNotice('');
     try{
       const prompt=[
-        'Ты — режиссёр раскадровки комиксов. Преврати сценарий ниже в последовательность выразительных кадров, которая визуально рассказывает всю историю.',
+        'Ты — режиссёр раскадровки комиксов. Преврати сценарий в визуально связную последовательность кадров.',
         'Название: '+story.title,
         'Синопсис: '+story.summary,
-        'Полный сценарий: '+(story.script||'Сценарий отсутствует. Используй синопсис и создай связную последовательность.'),
-        'Персонажи: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('\n'),
-        'Сделай 8–14 кадров. Каждый кадр — один конкретный визуальный момент, не монтаж нескольких событий. Сохраняй последовательность и причинно-следственную связь. Включи визуальные гэги и кульминацию. Реплики не помещай внутрь изображения.',
-        'Верни только JSON-массив объектов: [{"description":"подробное описание изображения на русском, композиция, персонажи, действие, эмоция, фон","duration":4,"scene":1,"shot_type":"wide"}].'
+        'Сценарий: '+(story.script||story.summary||'Создай короткую последовательность по синопсису.'),
+        'Персонажи: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('; '),
+        'Сделай 8–12 кадров, чтобы показать весь сюжет, включая хук, развитие, визуальные гэги, кульминацию и финал. Один кадр — один визуальный момент. Не добавляй текст, надписи или диалоговые облака в изображения.',
+        'Верни ОБЫЧНЫЙ ТЕКСТ, НЕ JSON и НЕ Markdown. Используй для каждого кадра ровно формат:',
+        'КАДР 1 | ДЛИТЕЛЬНОСТЬ: 4 | СЦЕНА: 1 | ПЛАН: общий',
+        'ОПИСАНИЕ: подробное описание кадра на русском: композиция, персонажи, конкретное действие, эмоции, окружение, свет и визуальный стиль.',
+        'КАДР 2 | ДЛИТЕЛЬНОСТЬ: 3 | СЦЕНА: 1 | ПЛАН: крупный',
+        'ОПИСАНИЕ: ...',
+        'Продолжай до 8–12 кадров. Описание каждого кадра — 2–4 содержательных предложения. Не используй кавычки вокруг описаний. Не добавляй вступление или заключение.'
       ].join('\n\n');
       const result=await requestText('scene_breakdown',prompt);
-      const frames=await parseOrRepairJson(result.text,'список кадров раскадровки');
-      if(!Array.isArray(frames)||!frames.length)throw Error('Модель не вернула список кадров');
-      update('frames',frames.slice(0,16).map(f=>({id:crypto.randomUUID(),description:String(f.description||''),duration:Math.max(1,Math.min(30,Number(f.duration)||3)),imageUrl:'',scene:Number(f.scene)||1,shotType:String(f.shot_type||'')})));
-      setPage('storyboard');setNotice('Раскадровка создана по полному сценарию: '+frames.length+' кадров ('+result.provider+').');
+      const raw=String(result.text||'').trim();
+      const chunks=raw.split(/(?:^|\n)\s*КАДР\s*\d+\s*\|/i).filter(x=>x.trim());
+      const frames=chunks.map((chunk,index)=>{
+        const header=chunk.split('\n')[0];
+        const duration=Number((header.match(/ДЛИТЕЛЬНОСТЬ\s*:\s*(\d+)/i)||[])[1])||4;
+        const scene=Number((header.match(/СЦЕНА\s*:\s*(\d+)/i)||[])[1])||1;
+        const shotType=(header.match(/ПЛАН\s*:\s*([^\n|]+)/i)||[])[1]?.trim()||'';
+        const description=chunk.replace(/^[^\n]*\n?/,'').replace(/^\s*ОПИСАНИЕ\s*:\s*/i,'').trim();
+        return {id:crypto.randomUUID(),description,duration:Math.max(1,Math.min(30,duration)),imageUrl:'',scene,shotType};
+      }).filter(f=>f.description.length>20);
+      if(frames.length<4)throw Error('Модель вернула слишком мало кадров или не соблюла текстовый формат. Попробуй ещё раз.');
+      update('frames',frames.slice(0,16));
+      setPage('storyboard');setNotice('Раскадровка создана: '+frames.length+' кадров ('+result.provider+').');
     }catch(e){setError('Не удалось разбить сценарий на кадры: '+e.message)}finally{setAiBusy('')}
   }
   async function improveFrameDescription(frame){setAiBusy(frame.id);setError('');try{const prompt='Rewrite as detailed Russian image-generation prompt. Preserve action and characters. Include composition, camera angle, environment, lighting, expressions and visual continuity. No text. Episode: '+story.title+'. Cast: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('; ')+'. Current panel: '+frame.description;const result=await requestText('frame_prompt',prompt);patch('frames',frame.id,{description:result.text});setNotice('Описание улучшено моделью '+result.provider+'.')}catch(e){setError(e.message)}finally{setAiBusy('')}}
