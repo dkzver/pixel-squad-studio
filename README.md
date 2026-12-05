@@ -29,7 +29,7 @@ The server serves the compiled React app and exposes:
 
 ## AI image generation
 
-To enable storyboard image generation, set `OPENAI_API_KEY` in the Render service environment variables. Optionally set `OPENAI_IMAGE_MODEL` (defaults to `gpt-image-1`). The API key stays on the server and is never sent to the browser. Each frame can be generated from its description and the current cast/story context; generated PNGs are stored in the `project_media` PostgreSQL table and served through authenticated `/api/media/:id` URLs. The endpoint limits each IP to 4 generation attempts per 10 minutes. Image generation incurs provider charges and requires an API account with image-generation access.
+To enable storyboard image generation, set `OPENAI_API_KEY` in the Render service environment variables. Optionally set `OPENAI_IMAGE_MODEL` (defaults to `gpt-image-2.6-flare`). The API key stays on the server and is never sent to the browser. Each frame can be generated from its description and the current cast/story context; generated PNGs are stored in the `project_media` PostgreSQL table and served through authenticated `/api/media/:id` URLs. The endpoint limits each IP to 4 generation attempts per 10 minutes. Image generation incurs provider charges and requires an API account with image-generation access.
 
 ## Render
 A `render.yaml` Blueprint provisions a Node web service and PostgreSQL in Frankfurt. The app uses the internal DATABASE_URL supplied by Render. Review the Blueprint plan in Render before applying it. Existing static site remains untouched until the new service is live and verified.
