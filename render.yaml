@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: pixel-squad-studio-app
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: pixel-squad-studio-db
+          property: connectionString
+
+databases:
+  - name: pixel-squad-studio-db
+    databaseName: pixelsquad
+    user: pixelsquad
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "18"
+    ipAllowList: []
