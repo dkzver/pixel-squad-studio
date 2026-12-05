@@ -29,7 +29,14 @@ The server serves the compiled React app and exposes:
 
 ## AI image generation
 
-Storyboard image generation supports three providers. **Perchance** runs through its hosted image API iframe in the user's browser and does not require an API key; its availability, speed and free quota are controlled by Perchance. **Cloudflare Workers AI** uses FLUX.1 schnell; set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in Render (create a token with Workers AI Run permission). Cloudflare currently provides a daily free allocation, subject to account limits and change. Optionally set `CLOUDFLARE_IMAGE_MODEL`. **OpenAI** uses `OPENAI_API_KEY` and optionally `OPENAI_IMAGE_MODEL`; this provider is paid. Server-generated images are stored in PostgreSQL and served through authenticated `/api/media/:id` URLs. Server API generation is limited to 4 attempts per IP per 10 minutes.
+Storyboard frames support multiple image providers:
+
+- **Perchance** opens its generator in a separate tab. The scene prompt is copied to the clipboard; paste it into Perchance, generate and download the image, then upload it into the same frame. Perchance blocks third-party iframe embedding via `X-Frame-Options: sameorigin`, so it is intentionally not embedded.
+- **Pollinations** uses the server-side `gen.pollinations.ai/image/{prompt}` API with a secret key. Set `POLLINATIONS_API_KEY` in Render and optionally `POLLINATIONS_IMAGE_MODEL` (default `black-forest-labs/flux.1-schnell`). Create a secret key at [Pollinations](https://enter.pollinations.ai/). Availability, model access, budget and any free credits depend on the user's account; this is not guaranteed unlimited free generation.
+- **Cloudflare Workers AI** uses FLUX.1 schnell; set `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` in Render. Free allocation and model availability are subject to Cloudflare's current plan and limits.
+- **OpenAI** uses `OPENAI_API_KEY` and optionally `OPENAI_IMAGE_MODEL`; this is a paid API.
+
+Server-generated images are stored in PostgreSQL and served through authenticated `/api/media/:id` URLs. Server API generation is limited to 4 attempts per IP per 10 minutes. Uploads support PNG, JPEG and WebP (up to 9 MB).
 
 ## Render
 A `render.yaml` Blueprint provisions a Node web service and PostgreSQL in Frankfurt. The app uses the internal DATABASE_URL supplied by Render. Review the Blueprint plan in Render before applying it. Existing static site remains untouched until the new service is live and verified.
