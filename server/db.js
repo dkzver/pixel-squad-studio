@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 const { Pool } = pg;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dataFile = path.join(here, 'data', 'project.json');
+const mediaDir = path.join(here, 'data', 'media');
 const pool = process.env.DATABASE_URL
   ? new Pool({
       connectionString: process.env.DATABASE_URL,
@@ -23,6 +24,14 @@ export async function initializeStore(seedProject) {
         id TEXT PRIMARY KEY,
         data JSONB NOT NULL,
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    await pool.query(`
+      CREATE TABLE IF NOT EXISTS project_media (
+        id TEXT PRIMARY KEY,
+        mime_type TEXT NOT NULL,
+        data BYTEA NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
     await pool.query(
@@ -56,6 +65,32 @@ export async function writeProject(project) {
   const temp = dataFile + '.tmp';
   await fs.writeFile(temp, JSON.stringify(project, null, 2));
   await fs.rename(temp, dataFile);
+}
+
+export async function saveMedia(id, mimeType, buffer) {
+  if (pool) {
+    await pool.query(
+      'INSERT INTO project_media (id, mime_type, data) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET mime_type = EXCLUDED.mime_type, data = EXCLUDED.data',
+      [id, mimeType, buffer]
+    );
+    return;
+  }
+  await fs.mkdir(mediaDir, { recursive: true });
+  await fs.writeFile(path.join(mediaDir, id + '.png'), buffer);
+}
+
+export async function readMedia(id) {
+  if (pool) {
+    const result = await pool.query('SELECT mime_type, data FROM project_media WHERE id = $1', [id]);
+    if (!result.rows[0]) return null;
+    return { mimeType: result.rows[0].mime_type, data: result.rows[0].data };
+  }
+  try {
+    return { mimeType: 'image/png', data: await fs.readFile(path.join(mediaDir, id + '.png')) };
+  } catch (error) {
+    if (error.code === 'ENOENT') return null;
+    throw error;
+  }
 }
 
 export async function closeStore() { if (pool) await pool.end(); }
