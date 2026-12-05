@@ -111,8 +111,9 @@ app.get('/api/ai/providers', requireAuth, (_req, res) => {
     ]
   });
 });
-async function callTextProvider(provider, prompt) {
-  const model = process.env[(provider === 'gemini' ? 'GEMINI' : provider === 'groq' ? 'GROQ' : provider === 'openrouter' ? 'OPENROUTER' : 'CLOUDFLARE') + '_TEXT_MODEL'];
+async function callTextProvider(provider, prompt, modelOverride = '') {
+  const envModel = process.env[(provider === 'gemini' ? 'GEMINI' : provider === 'groq' ? 'GROQ' : provider === 'openrouter' ? 'OPENROUTER' : 'CLOUDFLARE') + '_TEXT_MODEL'];
+  const model = String(modelOverride || envModel || '').trim().slice(0, 180);
   if (provider === 'gemini') {
     const key = process.env.GEMINI_API_KEY;
     if (!key) throw new Error('Не задан GEMINI_API_KEY');
@@ -130,7 +131,9 @@ async function callTextProvider(provider, prompt) {
     const key = process.env[provider === 'groq' ? 'GROQ_API_KEY' : 'OPENROUTER_API_KEY'];
     if (!key) throw new Error('Не задан API-ключ ' + provider);
     const base = provider === 'groq' ? 'https://api.groq.com/openai/v1/chat/completions' : 'https://openrouter.ai/api/v1/chat/completions';
-    const selected = model || (provider === 'groq' ? 'llama-3.3-70b-versatile' : 'meta-llama/llama-3.3-70b-instruct:free');
+    const selected = provider === 'groq'
+      ? ((!model || model === 'llama-3.3-70b-versatile') ? 'openai/gpt-oss-120b' : model)
+      : (model || 'meta-llama/llama-3.3-70b-instruct:free');
     const response = await fetch(base, {
       method: 'POST', headers: { Authorization: 'Bearer ' + key, 'Content-Type': 'application/json', ...(provider === 'openrouter' ? { 'HTTP-Referer': 'https://pixel-squad-studio-app-6570.onrender.com', 'X-Title': 'Pixel Squad Studio' } : {}) },
       body: JSON.stringify({ model: selected, messages: [{ role: 'user', content: prompt }], temperature: 0.85 }),
@@ -158,6 +161,7 @@ app.post('/api/ai/text', requireAuth, async (req, res) => {
   const task = String(req.body?.task || 'story');
   const provider = String(req.body?.provider || 'auto');
   const prompt = String(req.body?.prompt || '').slice(0, 12000);
+  const requestedModels = req.body?.models && typeof req.body.models === 'object' ? req.body.models : {};
   if (!['story', 'frame_prompt', 'dialogue', 'scene_breakdown'].includes(task)) return res.status(400).json({ error: 'Неизвестная задача генерации.' });
   if (!prompt.trim()) return res.status(400).json({ error: 'Добавьте описание задачи.' });
   const order = provider === 'auto' ? ['gemini', 'groq', 'openrouter', 'cloudflare'] : [provider];
@@ -166,7 +170,7 @@ app.post('/api/ai/text', requireAuth, async (req, res) => {
   for (const id of order) {
     if (!process.env[textProviderConfig[id].env] || (id === 'cloudflare' && !process.env.CLOUDFLARE_ACCOUNT_ID)) { errors.push(textProviderConfig[id].label + ': ключ не настроен'); continue; }
     try {
-      const text = await callTextProvider(id, prompt);
+      const text = await callTextProvider(id, prompt, requestedModels[id]);
       if (!text) throw new Error('Модель вернула пустой ответ');
       return res.json({ text, provider: id, fallback: errors.length > 0 });
     } catch (error) { errors.push(textProviderConfig[id].label + ': ' + error.message); }
