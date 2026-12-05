@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initializeStore, readProject, writeProject, closeStore } from './db.js';
@@ -41,9 +42,59 @@ const seed = {
 
 app.disable('x-powered-by');
 app.use(express.json({ limit: '2mb' }));
-app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
 
-app.get('/api/project', async (_req, res, next) => {
+const cookieName = 'pixel_squad_session';
+const sessionTtl = 7 * 24 * 60 * 60;
+const loginAttempts = new Map();
+const secureEqual = (a, b) => {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+};
+function sign(value) {
+  return crypto.createHmac('sha256', process.env.SESSION_SECRET || '').update(value).digest('base64url');
+}
+function makeSession() {
+  const payload = String(Math.floor(Date.now() / 1000) + sessionTtl);
+  return payload + '.' + sign(payload);
+}
+function validSession(req) {
+  const raw = (req.headers.cookie || '').split(';').map(v => v.trim()).find(v => v.startsWith(cookieName + '='));
+  if (!raw) return false;
+  const token = decodeURIComponent(raw.slice(cookieName.length + 1));
+  const [expires, signature] = token.split('.');
+  if (!expires || !signature || Number(expires) < Math.floor(Date.now() / 1000)) return false;
+  return secureEqual(signature, sign(expires));
+}
+function requireAuth(req, res, next) {
+  if (validSession(req)) return next();
+  res.status(401).json({ error: 'Authentication required' });
+}
+app.get('/api/health', (_req, res) => res.json({ status: 'ok' }));
+app.get('/api/session', (req, res) => res.json({ authenticated: validSession(req) }));
+app.post('/api/login', (req, res) => {
+  if (!process.env.APP_PASSWORD || !process.env.SESSION_SECRET) {
+    return res.status(503).json({ error: 'Вход ещё не настроен на сервере.' });
+  }
+  const ip = req.ip;
+  const now = Date.now();
+  const recent = (loginAttempts.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (recent.length >= 10) return res.status(429).json({ error: 'Слишком много попыток. Попробуйте позже.' });
+  if (!secureEqual(req.body?.password || '', process.env.APP_PASSWORD)) {
+    recent.push(now);
+    loginAttempts.set(ip, recent);
+    return res.status(401).json({ error: 'Неверный пароль.' });
+  }
+  loginAttempts.delete(ip);
+  res.setHeader('Set-Cookie', cookieName + '=' + encodeURIComponent(makeSession()) + '; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=' + sessionTtl);
+  res.json({ authenticated: true });
+});
+app.post('/api/logout', (_req, res) => {
+  res.setHeader('Set-Cookie', cookieName + '=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
+  res.json({ authenticated: false });
+});
+
+app.get('/api/project', requireAuth, async (_req, res, next) => {
   try {
     const project = await readProject();
     if (!project) return res.status(404).json({ error: 'Project not found' });
@@ -52,7 +103,7 @@ app.get('/api/project', async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.put('/api/project', async (req, res, next) => {
+app.put('/api/project', requireAuth, async (req, res, next) => {
   try {
     const project = req.body;
     if (!project || !Array.isArray(project.characters) || !Array.isArray(project.stories) ||
