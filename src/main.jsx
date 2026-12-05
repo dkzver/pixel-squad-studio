@@ -10,18 +10,46 @@ function App() {
   const [loading,setLoading]=useState(true);
   const [saveState,setSaveState]=useState('Загрузка проекта…');
   const [error,setError]=useState('');
-  const [editing,setEditing]=useState(null);
+  const [authenticated,setAuthenticated]=useState(false);
+  const [password,setPassword]=useState('');
+  const [loginError,setLoginError]=useState('');
+  const [loggingIn,setLoggingIn]=useState(false);
   const story=data.stories[0] || {title:'',summary:'',status:'Идея'};
-  useEffect(()=>{fetch('/api/project').then(r=>{if(!r.ok)throw Error('Не удалось загрузить проект');return r.json()}).then(d=>setData({...empty,...d})).catch(e=>setError(e.message)).finally(()=>setLoading(false))},[]);
   useEffect(()=>{
-    if(loading)return;
+    fetch('/api/session').then(r=>r.json()).then(async s=>{
+      if(!s.authenticated){setLoading(false);return}
+      setAuthenticated(true);
+      const r=await fetch('/api/project');
+      if(!r.ok)throw Error('Не удалось загрузить проект');
+      setData({...empty,...await r.json()});
+    }).catch(e=>setError(e.message)).finally(()=>setLoading(false));
+  },[]);
+  async function login(e){
+    e.preventDefault();setLoggingIn(true);setLoginError('');
+    try{
+      const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password})});
+      const result=await r.json();
+      if(!r.ok)throw Error(result.error||'Не удалось войти');
+      setAuthenticated(true);setPassword('');setLoading(true);
+      const project=await fetch('/api/project');
+      if(!project.ok)throw Error('Не удалось загрузить проект');
+      setData({...empty,...await project.json()});
+    }catch(err){setLoginError(err.message)}
+    finally{setLoading(false);setLoggingIn(false)}
+  }
+  async function logout(){
+    await fetch('/api/logout',{method:'POST'});
+    setAuthenticated(false);setData(empty);setSaveState('Выполнен выход');
+  }
+  useEffect(()=>{
+    if(loading || !authenticated)return;
     setSaveState('Есть несохранённые изменения');
     const timer=setTimeout(async()=>{
       try{const r=await fetch('/api/project',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error('Ошибка сохранения');setSaveState('Сохранено на сервере')}
       catch(e){setSaveState('Не удалось сохранить');setError(e.message)}
     },650);
     return ()=>clearTimeout(timer);
-  },[data,loading]);
+  },[data,loading,authenticated]);
   const update=(key,items)=>setData(d=>({...d,[key]:items}));
   const patch=(key,id,changes)=>update(key,data[key].map(x=>x.id===id?{...x,...changes}:x));
   const total=useMemo(()=>data.shots.reduce((n,s)=>n+Number(s.duration||0),0),[data.shots]);
@@ -32,7 +60,8 @@ function App() {
   async function importJson(file){try{const d=JSON.parse(await file.text());if(!['characters','stories','frames','shots','assets'].every(k=>Array.isArray(d[k])))throw Error();setData(d);setError('')}catch{setError('Файл проекта имеет неверный формат')}}
   const title=nav.find(x=>x[0]===page)?.[1]||'Обзор';
   if(loading)return <div className="loading">PIXEL SQUAD <span>Загрузка проекта…</span></div>;
-  return <div className="layout"><aside className="sidebar"><div className="brand">PIXEL <i>SQUAD</i><small>STUDIO</small></div><nav>{nav.map(([id,label])=><button className={page===id?'active':''} key={id} onClick={()=>setPage(id)}>{label}</button>)}</nav><div className="sidefoot">COMIC-FIRST WORKSPACE<br/>v0.2 · Server sync</div></aside><main className="main"><header className="top"><div><div className="eyebrow">PIXEL SQUAD / PRODUCTION</div><h1>{title}</h1><small className="save">{saveState}</small></div><div className="toolbar"><button className="ghost" onClick={exportJson}>Экспорт JSON</button><label className="button ghost">Импорт<input hidden type="file" accept=".json" onChange={e=>e.target.files[0]&&importJson(e.target.files[0])}/></label></div></header>{error&&<div className="error">{error}</div>}
+  if(!authenticated)return <div className="loginpage"><form className="loginbox" onSubmit={login}><div className="brand">PIXEL <i>SQUAD</i><small>STUDIO</small></div><div className="eyebrow">PRIVATE PRODUCTION WORKSPACE</div><h1>Вход в студию</h1><p>Введите пароль, чтобы открыть проекты и материалы Pixel Squad.</p><input autoFocus type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Пароль" required/><button disabled={loggingIn||!password}>{loggingIn?'Входим…':'Войти'}</button>{loginError&&<div className="error">{loginError}</div>}</form></div>;
+  return <div className="layout"><aside className="sidebar"><div className="brand">PIXEL <i>SQUAD</i><small>STUDIO</small></div><nav>{nav.map(([id,label])=><button className={page===id?'active':''} key={id} onClick={()=>setPage(id)}>{label}</button>)}</nav><div className="sidefoot">COMIC-FIRST WORKSPACE<br/>v0.2 · Server sync</div></aside><main className="main"><header className="top"><div><div className="eyebrow">PIXEL SQUAD / PRODUCTION</div><h1>{title}</h1><small className="save">{saveState}</small></div><div className="toolbar"><button className="ghost" onClick={exportJson}>Экспорт JSON</button><button className="ghost" onClick={logout}>Выйти</button><label className="button ghost">Импорт<input hidden type="file" accept=".json" onChange={e=>e.target.files[0]&&importJson(e.target.files[0])}/></label></div></header>{error&&<div className="error">{error}</div>}
 {page==='home'&&<><section className="hero"><div className="eyebrow">CURRENT EPISODE</div><h2>{story.title||'Новая история'}</h2><p>{story.summary||'Добавьте синопсис в разделе «Истории».'}</p><span className="tag">{story.status||'Идея'}</span></section><div className="stats">{[['Персонажи',data.characters.length],['Кадры комикса',data.frames.length],['Планы Reels',data.shots.length]].map(x=><div className="stat" key={x[0]}><strong>{x[1]}</strong><span>{x[0]}</span></div>)}</div><section className="panel"><h2>Производственный процесс</h2><div className="steps">{[['01','Библиотека персонажей','Референсы, цвета и характеры'],['02','История и комикс','Раскадровка — источник истины'],['03','Reels Studio','Адаптация кадров в вертикальное видео'],['04','Экспорт','Подготовка материалов к публикации']].map(x=><div className="step" key={x[0]}><b>{x[0]}</b><div><strong>{x[1]}</strong><small>{x[2]}</small></div></div>)}</div></section></>}
 {page==='characters'&&<section className="panel"><div className="sectionhead"><div><h2>Библиотека персонажей</h2><p>Цвет, роль и поведенческая особенность.</p></div><button onClick={addCharacter}>+ Персонаж</button></div><div className="cards">{data.characters.map(c=><article className="character" key={c.id}><div className="avatar" style={{background:c.color}}>{c.name.slice(0,1)}</div><div className="grow"><input value={c.name} onChange={e=>patch('characters',c.id,{name:e.target.value})}/><small>{c.role}</small><input value={c.trait} onChange={e=>patch('characters',c.id,{trait:e.target.value})}/><input aria-label="Цвет" type="color" value={c.color} onChange={e=>patch('characters',c.id,{color:e.target.value})}/></div><button className="remove" onClick={()=>update('characters',data.characters.filter(x=>x.id!==c.id))}>×</button></article>)}</div></section>}
 {page==='stories'&&<section className="panel narrow"><h2>История и сценарий</h2><label>Название<input value={story.title} onChange={e=>update('stories',[{...story,id:story.id||'main',title:e.target.value}])}/></label><label>Синопсис<textarea rows="6" value={story.summary} onChange={e=>update('stories',[{...story,id:story.id||'main',summary:e.target.value}])}/></label><label>Статус<select value={story.status||'Идея'} onChange={e=>update('stories',[{...story,id:story.id||'main',status:e.target.value}])}>{['Идея','В разработке','Готово'].map(s=><option key={s}>{s}</option>)}</select></label></section>}
