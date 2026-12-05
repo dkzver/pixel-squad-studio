@@ -28,7 +28,14 @@ const seed = {
     'Утёнок радостно плещется и обливает Pixel. Появляется радуга.',
     'Утёнок усаживается Pixel на голову. Все улыбаются глазами.'
   ].map((description, i) => ({ id: `frame-${i + 1}`, description, duration: 3, imageUrl: '' })),
-  shots: [],
+  shots: [
+    { id: 'shot-1', title: 'Rain begins', duration: 3, camera: 'Wide establishing', sound: 'Soft rain' },
+    { id: 'shot-2', title: 'Tiny umbrella', duration: 4, camera: 'Medium / push in', sound: 'Comedic pop' },
+    { id: 'shot-3', title: 'Beach umbrella', duration: 4, camera: 'Low angle reveal', sound: 'Whoosh' },
+    { id: 'shot-4', title: 'Wind lift', duration: 5, camera: 'Tilt up / follow', sound: 'Wind gust' },
+    { id: 'shot-5', title: 'Puddle landing', duration: 4, camera: 'Fast tilt down', sound: 'Big splash' },
+    { id: 'shot-6', title: 'Duckling and rainbow', duration: 5, camera: 'Slow pull back', sound: 'Warm sparkle' }
+  ],
   assets: []
 };
 
