@@ -117,7 +117,7 @@ async function migrateLegacyUmbrellaStory() {
   const umbrella = project.stories.find(item => item.id === 'one-umbrella' || /umbrella|зонт/i.test(item.title || ''));
   if (!umbrella) return;
   const legacyText = [umbrella.summary, umbrella.script, ...project.frames.map(frame => frame.description)].join(' ');
-  if (!/ут[её]нок|duckling/i.test(legacyText)) return;
+  if (!/ут[её]н|duckling/i.test(legacyText)) return;
 
   const replacement = seed.stories[0];
   const oldFrameIds = new Set(Array.from({ length: 8 }, (_, index) => 'frame-' + (index + 1)));
