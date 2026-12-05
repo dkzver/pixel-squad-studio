@@ -27,6 +27,22 @@ The server serves the compiled React app and exposes:
 - `GET /api/project`
 - `PUT /api/project`
 
+## AI text and story generation
+
+The authenticated AI API supports text providers:
+- Google Gemini: `GEMINI_API_KEY`, optional `GEMINI_TEXT_MODEL` (default `gemini-2.5-flash`)
+- Groq: `GROQ_API_KEY`, optional `GROQ_TEXT_MODEL` (default `llama-3.3-70b-versatile`)
+- OpenRouter: `OPENROUTER_API_KEY`, optional `OPENROUTER_TEXT_MODEL` (default `meta-llama/llama-3.3-70b-instruct:free`)
+- Cloudflare Workers AI: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN`, optional `CLOUDFLARE_TEXT_MODEL` (default `@cf/meta/llama-3.1-8b-instruct`)
+
+Endpoints:
+- `GET /api/ai/providers` reports whether provider credentials are configured (never returns secrets).
+- `POST /api/ai/text` accepts tasks `story`, `scene_breakdown`, `frame_prompt`, `dialogue`; provider may be explicit or `auto`. Auto tries Gemini, Groq, OpenRouter, then Cloudflare, skipping providers without configured credentials and falling back after provider errors.
+
+The Stories screen can draft a synopsis from an idea and convert it into comic frames. Each frame can have its visual prompt refined. The AI Centers screen displays configured text/image providers and lists the Render environment variable names. API keys must be added in Render Environment; they are never entered in the browser UI or committed to Git.
+
+Free access and quotas are provider/account/region/model dependent and may change. The app does not promise unlimited free generations. Text generation is server-side and requires the selected provider's key.
+
 ## AI image generation
 
 Storyboard frames support multiple image providers:
