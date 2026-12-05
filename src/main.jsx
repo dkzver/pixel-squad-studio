@@ -32,6 +32,21 @@ function App() {
     }).catch(e=>setError(e.message)).finally(()=>setLoading(false));
   },[]);
   useEffect(()=>{if(authenticated){fetch('/api/ai/providers').then(r=>r.ok?r.json():null).then(setAiProviders).catch(()=>{})}},[authenticated]);
+  function parseAiJson(raw){
+    let text=String(raw||'').trim();
+    if(text.startsWith('```')){text=text.replace(/^```(?:json)?\s*/i,'');if(text.endsWith('```'))text=text.slice(0,-3);}
+    text=text.trim();const first=text.search(/[\[{]/);if(first>=0)text=text.slice(first);
+    let inString=false,escaped=false,depth=0,end=-1;
+    for(let i=0;i<text.length;i++){const ch=text[i];if(inString){if(escaped)escaped=false;else if(ch==='\\')escaped=true;else if(ch==='"')inString=false;continue;}if(ch==='"'){inString=true;continue;}if(ch==='{'||ch==='[')depth++;else if(ch==='}'||ch===']'){depth--;if(depth===0){end=i+1;break;}}}
+    if(end>0)text=text.slice(0,end);text=text.replace(/,\s*([}\]])/g,'$1');return JSON.parse(text);
+  }
+  async function parseOrRepairJson(raw,task){
+    try{return parseAiJson(raw)}catch(firstError){
+      const repairPrompt='Repair this invalid or truncated JSON. Return ONLY complete valid JSON, no markdown or explanation. Preserve available content; if cut off, finish the structure reasonably. Task: '+task+'\nJSON:\n'+String(raw||'').slice(0,10000);
+      const repaired=await requestText(task,repairPrompt);
+      try{return parseAiJson(repaired.text)}catch(secondError){throw Error('Модель вернула некорректный JSON даже после попытки исправления. Повтори генерацию. '+secondError.message)}
+    }
+  }
   async function requestText(task,prompt){const r=await fetch('/api/ai/text',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({task,prompt,provider:textProvider})});const result=await r.json();if(!r.ok)throw Error(result.error||'Ошибка AI-генерации');return result;}
   async function generateStory(){
     setAiBusy('story');setError('');setNotice('');
@@ -48,8 +63,7 @@ function App() {
         'Пиши весь сценарий на русском языке. Должно быть 6–8 полноценных сцен. Не сокращай поле action до одного предложения.'
       ].join('\n\n');
       const result=await requestText('story',prompt);
-      const clean=result.text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
-      const parsed=JSON.parse(clean);
+      const parsed=await parseOrRepairJson(result.text,'полный сценарий комикса');
       if(!Array.isArray(parsed.scenes)||parsed.scenes.length<3)throw Error('Сценарий получен в неожиданном формате. Попробуй ещё раз.');
       const script=parsed.scenes.map(scene=>{
         const lines=[`СЦЕНА ${scene.scene_number||''}. ${scene.location||'Локация не указана'}`,scene.action||''];
@@ -77,8 +91,7 @@ function App() {
         'Верни только JSON-массив объектов: [{"description":"подробное описание изображения на русском, композиция, персонажи, действие, эмоция, фон","duration":4,"scene":1,"shot_type":"wide"}].'
       ].join('\n\n');
       const result=await requestText('scene_breakdown',prompt);
-      const clean=result.text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
-      const frames=JSON.parse(clean);
+      const frames=await parseOrRepairJson(result.text,'список кадров раскадровки');
       if(!Array.isArray(frames)||!frames.length)throw Error('Модель не вернула список кадров');
       update('frames',frames.slice(0,16).map(f=>({id:crypto.randomUUID(),description:String(f.description||''),duration:Math.max(1,Math.min(30,Number(f.duration)||3)),imageUrl:'',scene:Number(f.scene)||1,shotType:String(f.shot_type||'')})));
       setPage('storyboard');setNotice('Раскадровка создана по полному сценарию: '+frames.length+' кадров ('+result.provider+').');
