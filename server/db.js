@@ -76,7 +76,8 @@ export async function saveMedia(id, mimeType, buffer) {
     return;
   }
   await fs.mkdir(mediaDir, { recursive: true });
-  await fs.writeFile(path.join(mediaDir, id + '.png'), buffer);
+  const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType === 'image/webp' ? 'webp' : 'png';
+  await fs.writeFile(path.join(mediaDir, id + '.' + extension), buffer);
 }
 
 export async function readMedia(id) {
@@ -85,12 +86,11 @@ export async function readMedia(id) {
     if (!result.rows[0]) return null;
     return { mimeType: result.rows[0].mime_type, data: result.rows[0].data };
   }
-  try {
-    return { mimeType: 'image/png', data: await fs.readFile(path.join(mediaDir, id + '.png')) };
-  } catch (error) {
-    if (error.code === 'ENOENT') return null;
-    throw error;
+  for (const [extension,mimeType] of [['png','image/png'],['jpg','image/jpeg'],['webp','image/webp']]) {
+    try { return { mimeType, data: await fs.readFile(path.join(mediaDir, id + '.' + extension)) }; }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
   }
+  return null;
 }
 
 export async function closeStore() { if (pool) await pool.end(); }
