@@ -66,7 +66,7 @@ function App() {
   function exportReelsCsv(){
     const rows=[['Shot','Comic frame','Description','Duration (sec)','Camera','Sound']];
     data.shots.forEach((s,i)=>{const frame=data.frames.find(f=>f.id===s.frameId);rows.push([i+1,frame?data.frames.indexOf(frame)+1:'',s.title,s.duration,s.camera,s.sound])});
-    const csv='\\ufeff'+rows.map(row=>row.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(',')).join('\\r\\n');
+    const csv=String.fromCharCode(0xfeff)+rows.map(row=>row.map(v=>String.fromCharCode(34)+String(v??'').replaceAll(String.fromCharCode(34),String.fromCharCode(34,34))+String.fromCharCode(34)).join(',')).join(String.fromCharCode(13,10));
     const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='pixel-squad-reels.csv';a.click();URL.revokeObjectURL(url);
   }
   function exportJson(){const a=document.createElement('a'),u=URL.createObjectURL(new Blob([JSON.stringify(data,null,2)],{type:'application/json'}));a.href=u;a.download='pixel-squad-project.json';a.click();URL.revokeObjectURL(u)}
