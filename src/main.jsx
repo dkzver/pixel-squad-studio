@@ -52,31 +52,34 @@ function App() {
   async function generateStory(){
     setAiBusy('story');setError('');setNotice('');
     try{
-      const cast=data.characters.map(c=>({name:c.name,role:c.role,trait:c.trait}));
+      const cast=data.characters.map(c=>c.name+': '+c.role+'; характер: '+c.trait).join('\n');
       const prompt=[
-        'Ты — профессиональный сценарист коротких визуальных комедий и комиксов для семейной аудитории. Напиши ПОЛНОЦЕННЫЙ сценарий эпизода, а не синопсис.',
-        'Идея/тема: '+(storyIdea||story.summary||'Неожиданная бытовая проблема превращается в комическую цепочку событий.'),
-        'Персонажи (сохраняй их характеры и не добавляй новых главных героев): '+JSON.stringify(cast),
-        'Формат: короткий комикс/мультэпизод на 60–120 секунд, 6–8 сцен. Структура: яркий визуальный хук, завязка, нарастание осложнений, неожиданный поворот, эмоциональный момент, сильная визуальная концовка.',
-        'Юмор должен быть в действиях, мимике, контрасте характеров, визуальных гэгax и неожиданных последствиях, а не только в словесных шутках. Дай каждому персонажу осмысленную роль. Избегай повторяющихся шуток, длинных объяснений и морализаторства.',
-        'Для каждой сцены укажи location, action, dialogue (массив объектов character и line; реплики короткие и естественные), visual_gag, punchline и transition. В репликах используй имена персонажей из списка.',
-        'Верни ТОЛЬКО валидный JSON без markdown и пояснений. Схема: {"title":"...","logline":"...","summary":"...","genre":"...","target_audience":"...","duration_seconds":90,"scenes":[{"scene_number":1,"location":"...","action":"...","dialogue":[{"character":"Pixel","line":"..."}],"visual_gag":"...","punchline":"...","transition":"..."}]}',
-        'Пиши весь сценарий на русском языке. Должно быть 6–8 полноценных сцен. Не сокращай поле action до одного предложения.'
+        'Ты — профессиональный сценарист коротких визуальных комедий для семейной аудитории. Напиши законченный сценарий комикса/мультэпизода на 60–120 секунд, не синопсис.',
+        'Идея: '+(storyIdea||story.summary||'Неожиданная бытовая проблема превращается в комическую цепочку событий.'),
+        'Персонажи: '+cast,
+        'Сохраняй характеры персонажей. Не добавляй новых главных героев. Сделай 6–8 сцен: визуальный хук, завязка, эскалация комедии, неожиданный поворот, эмоциональный момент и сильный визуальный финал. Юмор должен быть в действиях, мимике, контрасте характеров, визуальных гэгax и неожиданных последствиях.',
+        'Пиши на русском. Верни обычный текст, НЕ JSON и НЕ Markdown code block. Используй точно такую структуру:',
+        'НАЗВАНИЕ: короткое название',
+        'ЛОГЛАЙН: одно предложение',
+        'СИНОПСИС: 2–3 предложения',
+        'СЦЕНА 1 — ЛОКАЦИЯ',
+        'ДЕЙСТВИЕ: подробное визуальное действие и постановка сцены.',
+        'ДИАЛОГИ: Персонаж: короткая естественная реплика (несколько строк)',
+        'ВИЗУАЛЬНЫЙ ГЭГ: конкретная зрительная шутка',
+        'ФИНАЛЬНАЯ ШУТКА: комический удар сцены',
+        'ПЕРЕХОД: как сцена переходит в следующую',
+        'Повтори структуру для 6–8 сцен. Действия и диалоги должны быть содержательными, а не по одной фразе. Не добавляй комментариев до или после сценария.'
       ].join('\n\n');
       const result=await requestText('story',prompt);
-      const parsed=await parseOrRepairJson(result.text,'полный сценарий комикса');
-      if(!Array.isArray(parsed.scenes)||parsed.scenes.length<3)throw Error('Сценарий получен в неожиданном формате. Попробуй ещё раз.');
-      const script=parsed.scenes.map(scene=>{
-        const lines=[`СЦЕНА ${scene.scene_number||''}. ${scene.location||'Локация не указана'}`,scene.action||''];
-        if(scene.dialogue?.length)lines.push('ДИАЛОГИ:',...scene.dialogue.map(d=>(d.character||'Персонаж')+': '+(d.line||'')));
-        if(scene.visual_gag)lines.push('ВИЗУАЛЬНЫЙ ГЭГ: '+scene.visual_gag);
-        if(scene.punchline)lines.push('ФИНАЛЬНАЯ ШУТКА: '+scene.punchline);
-        if(scene.transition)lines.push('ПЕРЕХОД: '+scene.transition);
-        return lines.filter(Boolean).join('\n');
-      }).join('\n\n────────────────────\n\n');
-      const next={...story,id:story.id||'main',title:parsed.title||'Новая история',summary:parsed.summary||parsed.logline||'',logline:parsed.logline||'',genre:parsed.genre||'Комедия',targetAudience:parsed.target_audience||'Семейная аудитория',durationSeconds:Number(parsed.duration_seconds)||90,script,status:'В разработке'};
+      const script=String(result.text||'').trim();
+      if(script.length<350)throw Error('Ответ модели слишком короткий. Попробуй ещё раз.');
+      const titleMatch=script.match(/НАЗВАНИЕ\s*:\s*([^\n]+)/i);
+      const loglineMatch=script.match(/ЛОГЛАЙН\s*:\s*([^\n]+)/i);
+      const summaryMatch=script.match(/СИНОПСИС\s*:\s*([\s\S]*?)(?=\n\s*(?:СЦЕНА|SCENE)\s*\d|$)/i);
+      const sceneCount=(script.match(/(?:^|\n)\s*(?:СЦЕНА|SCENE)\s*\d+/gi)||[]).length;
+      const next={...story,id:story.id||'main',title:titleMatch?.[1]?.trim()||story.title||'Новая история',summary:summaryMatch?.[1]?.trim()||story.summary||loglineMatch?.[1]?.trim()||'',logline:loglineMatch?.[1]?.trim()||'',genre:'Комедия',targetAudience:'Семейная аудитория',durationSeconds:90,script,status:'В разработке'};
       update('stories',[next]);
-      setNotice('Полный сценарий из '+parsed.scenes.length+' сцен создан ('+result.provider+'). Проверь реплики и визуальные гэги.');
+      setNotice('Сценарий создан ('+result.provider+'). '+(sceneCount?sceneCount+' сцен. ':'')+'Проверь и отредактируй текст.');
     }catch(e){setError('Не удалось написать сценарий: '+e.message)}finally{setAiBusy('')}
   }
   async function generateFramesFromStory(){
