@@ -106,6 +106,12 @@ function App() {
         if(!r.ok)throw Error(result.error||'Не удалось сгенерировать изображение');
         imageUrl=result.imageUrl;
       }
+      if(imageUrl.startsWith('data:image/')){
+        const saved=await fetch('/api/media/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataUrl:imageUrl})});
+        const savedResult=await saved.json();
+        if(!saved.ok)throw Error(savedResult.error||'Не удалось сохранить изображение');
+        imageUrl=savedResult.imageUrl;
+      }
       patch('frames',frame.id,{imageUrl});
     }catch(e){setError(e.message)}
     finally{setGeneratingFrames(s=>({...s,[frame.id]:false}))}
