@@ -125,7 +125,7 @@ app.post('/api/images/generate', requireAuth, async (req, res) => {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1',
+        model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare',
         prompt,
         size: '1024x1024',
         quality: 'medium',
