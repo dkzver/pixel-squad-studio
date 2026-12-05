@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './style.css';
 
@@ -21,6 +21,7 @@ function App() {
   const [storyIdea,setStoryIdea]=useState('');
   const [aiBusy,setAiBusy]=useState('');
   const [aiProviders,setAiProviders]=useState(null);
+  const saveQueue=useRef(Promise.resolve());
   const story=data.stories[0] || {title:'',summary:'',status:'Идея'};
   useEffect(()=>{
     fetch('/api/session').then(r=>r.json()).then(async s=>{
@@ -136,14 +137,21 @@ function App() {
   useEffect(()=>{
     if(loading || !authenticated)return;
     setSaveState('Есть несохранённые изменения');
-    const timer=setTimeout(async()=>{
-      try{const r=await fetch('/api/project',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});if(!r.ok)throw Error('Ошибка сохранения');setSaveState('Сохранено на сервере')}
-      catch(e){setSaveState('Не удалось сохранить');setError(e.message)}
+    const snapshot=JSON.stringify(data);
+    const timer=setTimeout(()=>{
+      saveQueue.current=saveQueue.current.catch(()=>{}).then(async()=>{
+        try{const r=await fetch('/api/project',{method:'PUT',headers:{'Content-Type':'application/json'},body:snapshot});const result=await r.json().catch(()=>({}));if(!r.ok)throw Error(result.error||'Ошибка сохранения');setSaveState('Сохранено на сервере')}
+        catch(e){setSaveState('Не удалось сохранить');setError('Сохранение проекта: '+e.message)}
+      });
     },650);
     return ()=>clearTimeout(timer);
   },[data,loading,authenticated]);
   const update=(key,items)=>setData(d=>({...d,[key]:items}));
   const patch=(key,id,changes)=>update(key,data[key].map(x=>x.id===id?{...x,...changes}:x));
+  function saveFrameImage(frame,imageUrl,source){
+    const asset={id:crypto.randomUUID(),name:'Кадр: '+String(frame.description||'Без названия').slice(0,90),type:'image',url:imageUrl,imageUrl,source,frameId:frame.id,storyId:story.id||'main',createdAt:new Date().toISOString()};
+    setData(d=>({...d,frames:d.frames.map(f=>f.id===frame.id?{...f,imageUrl}:f),assets:[...(d.assets||[]).filter(a=>a.imageUrl!==imageUrl),asset]}));
+  }
   const total=useMemo(()=>data.shots.reduce((n,s)=>n+Number(s.duration||0),0),[data.shots]);
   function addCharacter(){const c={id:crypto.randomUUID(),name:'Новый персонаж',color:'#9fa8da',role:'Роль',trait:'Характер'};update('characters',[...data.characters,c]);setEditing(c.id)}
   function addFrame(){update('frames',[...data.frames,{id:crypto.randomUUID(),description:'Новый кадр',duration:3,imageUrl:''}])}
@@ -174,8 +182,8 @@ function App() {
       const r=await fetch('/api/media/import',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({dataUrl})});
       const result=await r.json();
       if(!r.ok)throw Error(result.error||'Не удалось загрузить изображение');
-      patch('frames',frame.id,{imageUrl:result.imageUrl});
-      setNotice('Изображение загружено и сохранено в проекте.');
+      saveFrameImage(frame,result.imageUrl,'Загрузка файла');
+      setNotice('Изображение сохранено в Материалах и привязано к кадру комикса.');
     }catch(e){setError(e.message)}
   }
   async function generateFrame(frame){
@@ -196,7 +204,8 @@ function App() {
         if(!saved.ok)throw Error(savedResult.error||'Не удалось сохранить изображение');
         imageUrl=savedResult.imageUrl;
       }
-      patch('frames',frame.id,{imageUrl});
+      saveFrameImage(frame,imageUrl,'AI: '+imageProvider);
+      setNotice('Изображение сохранено в Материалах и привязано к кадру комикса.');
     }catch(e){setError(e.message)}
     finally{setGeneratingFrames(s=>({...s,[frame.id]:false}))}
   }
@@ -226,7 +235,7 @@ function App() {
 {page==='storyboard'&&<section className="panel"><div className="sectionhead"><div><h2>Раскадровка комикса</h2><p>Визуальный рассказ без текста и реплик внутри кадров.</p><label className="provider-select">Генератор изображений<select value={imageProvider} onChange={e=>setImageProvider(e.target.value)}><option value="perchance">Perchance — бесплатно, внешняя вкладка</option><option value="pollinations">Pollinations — API, требуется ключ</option><option value="cloudflare">Cloudflare FLUX — бесплатная дневная квота*</option><option value="openai">OpenAI — платный API</option></select></label></div><button onClick={addFrame}>+ Добавить кадр</button></div><div className="frames">{data.frames.map((f,i)=><article className="frame" key={f.id}><b className="number">{String(i+1).padStart(2,'0')}</b><div className="grow"><textarea rows="3" value={f.description} onChange={e=>patch('frames',f.id,{description:e.target.value})}/><div className="frame-tools"><button className="ghost generate-button" disabled={!!aiBusy} onClick={()=>improveFrameDescription(f)}>{aiBusy===f.id?'Улучшаем…':'✎ Улучшить описание'}</button><button className="ghost generate-button" disabled={!!generatingFrames[f.id]||!String(f.description||'').trim()} onClick={()=>generateFrame(f)}>{generatingFrames[f.id]?'Генерируем…':'✦ Сгенерировать изображение'}</button><small>Провайдер: {imageProvider==='perchance'?'Perchance (внешний сайт)':imageProvider==='pollinations'?'Pollinations':imageProvider==='cloudflare'?'Cloudflare FLUX':'OpenAI'}</small></div><small>Изображение: URL или ссылка на генерацию</small><input value={f.imageUrl||''} placeholder="https://… или /api/media/…" onChange={e=>patch('frames',f.id,{imageUrl:e.target.value})}/>{f.imageUrl&&<img className="frameimage" src={f.imageUrl} alt={'Кадр '+(i+1)}/>}<label className="upload-image">Загрузить изображение<input type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{uploadFrameImage(f,e.target.files?.[0]);e.target.value=''}}/></label></div><div className="frameend"><label>Секунды<input type="number" min="1" max="30" value={f.duration} onChange={e=>patch('frames',f.id,{duration:Number(e.target.value)})}/></label><button className="remove" onClick={()=>update('frames',data.frames.filter(x=>x.id!==f.id))}>Удалить</button></div></article>)}</div></section>}
 {page==='reels'&&<section className="panel"><div className="sectionhead"><div><h2>Reels Studio</h2><p>Планы создаются из кадров комикса. Комикс остаётся источником содержания.</p></div><div className="toolbar"><button className="ghost" onClick={syncReels}>Обновить из комикса</button><button className="ghost" onClick={exportReelsCsv}>Экспорт CSV</button><button onClick={addShot}>+ План</button></div></div><div className="shots">{data.shots.map((s,i)=><article className="shot" key={s.id}><b className="number">{String(i+1).padStart(2,'0')}</b><div className="grow"><input value={s.title} onChange={e=>patch('shots',s.id,{title:e.target.value})}/><label className="frame-select">Кадр комикса<select value={s.frameId||''} onChange={e=>{const frame=data.frames.find(f=>f.id===e.target.value);patch('shots',s.id,{frameId:e.target.value,title:frame?.description||s.title,duration:frame?.duration||s.duration})}}><option value="">Не привязан</option>{data.frames.map((f,j)=><option key={f.id} value={f.id}>Кадр {j+1}: {f.description.slice(0,70)}</option>)}</select></label><div className="shotfields"><label>Длительность, сек.<input type="number" min="1" value={s.duration} onChange={e=>patch('shots',s.id,{duration:Number(e.target.value)})}/></label><label>Камера<input value={s.camera} onChange={e=>patch('shots',s.id,{camera:e.target.value})} placeholder="Push in"/></label><label>Звук<input value={s.sound} onChange={e=>patch('shots',s.id,{sound:e.target.value})} placeholder="Whoosh"/></label></div></div><button className="remove" onClick={()=>update('shots',data.shots.filter(x=>x.id!==s.id))}>×</button></article>)}</div><div className="total">Общая длительность: <strong>{total} сек.</strong> <span className="linked">{data.shots.filter(s=>s.frameId&&data.frames.some(f=>f.id===s.frameId)).length} / {data.shots.length} кадров связаны</span></div></section>}
 {page==='ai'&&<section className="panel"><div className="sectionhead"><div><h2>AI-центры</h2><p>Состояние подключений. Секретные ключи настраиваются только в Render Environment.</p></div><button className="ghost" onClick={()=>fetch('/api/ai/providers').then(r=>r.json()).then(setAiProviders).catch(e=>setError(e.message))}>Обновить статус</button></div><div className="ai-provider-grid"><article className="ai-provider-card"><h3>Генерация текста</h3>{(aiProviders?.text||[{id:'gemini',label:'Google Gemini',configured:false},{id:'groq',label:'Groq',configured:false},{id:'openrouter',label:'OpenRouter',configured:false},{id:'cloudflare',label:'Cloudflare Workers AI',configured:false}]).map(p=><div className="provider-config" key={p.id}><div className="provider-status"><span>{p.label}</span><b className={p.configured?'configured':'missing'}>{p.configured?'Ключ настроен':'Нет ключа'}</b></div><label>Идентификатор модели<input value={(data.aiModels||{})[p.id]||''} placeholder="Введите ID модели" onChange={e=>setData(d=>({...d,aiModels:{...(d.aiModels||{}),[p.id]:e.target.value}}))}/></label><small>Модель передаётся серверу при каждом запросе. Оставь пустым для модели по умолчанию.</small></div>)}</article><article className="ai-provider-card"><h3>Генерация изображений</h3>{(aiProviders?.images||[{id:'cloudflare',label:'Cloudflare FLUX',configured:false},{id:'pollinations',label:'Pollinations',configured:false},{id:'openai',label:'OpenAI',configured:false}]).map(p=><div className="provider-status" key={p.id}><span>{p.label}</span><b className={p.configured?'configured':'missing'}>{p.configured?'Подключён':'Нет ключа'}</b></div>)}<div className="provider-status"><span>Perchance</span><b className="configured">Внешний сайт</b></div></article></div><h3>Переменные Render</h3><p className="ai-help">Добавляй только те ключи, которые собираешься использовать. Не вставляй их в интерфейс студии или GitHub.</p><div className="env-list"><code>GEMINI_API_KEY</code><code>GROQ_API_KEY</code><code>OPENROUTER_API_KEY</code><code>CLOUDFLARE_ACCOUNT_ID</code><code>CLOUDFLARE_API_TOKEN</code><code>POLLINATIONS_API_KEY</code><code>OPENAI_API_KEY</code></div><p className="ai-help">Необязательные настройки моделей: GEMINI_TEXT_MODEL, GROQ_TEXT_MODEL, OPENROUTER_TEXT_MODEL, CLOUDFLARE_TEXT_MODEL, CLOUDFLARE_IMAGE_MODEL, POLLINATIONS_IMAGE_MODEL, OPENAI_IMAGE_MODEL. Если модель не указана, сервер использует значения по умолчанию.</p><p><a href="https://dashboard.render.com/web/srv-dc9rcjuk1f9s73fspkp0" target="_blank" rel="noreferrer">Открыть переменные Render ↗</a></p></section>}
-{page==='assets'&&<section className="panel"><div className="sectionhead"><div><h2>Библиотека материалов</h2><p>Список файлов и ссылок на рабочие ресурсы.</p></div><button onClick={()=>update('assets',[...data.assets,{id:crypto.randomUUID(),name:'Новый материал',url:''}])}>+ Материал</button></div>{data.assets.map(a=><div className="asset" key={a.id}><input value={a.name} onChange={e=>patch('assets',a.id,{name:e.target.value})}/><input value={a.url||''} placeholder="Ссылка на файл" onChange={e=>patch('assets',a.id,{url:e.target.value})}/><button className="remove" onClick={()=>update('assets',data.assets.filter(x=>x.id!==a.id))}>×</button></div>)}</section>}
+{page==='assets'&&<section className="panel"><div className="sectionhead"><div><h2>Библиотека материалов</h2><p>Изображения, тексты и ссылки проекта. Изображения из AI и загрузок автоматически добавляются сюда.</p></div><button onClick={()=>update('assets',[...data.assets,{id:crypto.randomUUID(),name:'Новый материал',url:'',type:'link'}])}>+ Материал</button></div>{data.assets.length===0&&<div className="empty-assets">Пока нет материалов. Сгенерируй изображение в раскадровке или загрузи файл — он появится здесь автоматически.</div>}<div className="asset-grid">{data.assets.map(a=><article className="asset-card" key={a.id}>{a.imageUrl||a.type==='image'?<img src={a.imageUrl||a.url} alt={a.name}/>:null}<div className="asset-card-body"><input value={a.name} onChange={e=>patch('assets',a.id,{name:e.target.value})}/><small>{a.source||a.type||'Материал'}{a.frameId?' · Кадр комикса':''}</small>{(a.imageUrl||a.url)&&<a href={a.imageUrl||a.url} target="_blank" rel="noreferrer">Открыть оригинал ↗</a>}<input value={a.url||''} placeholder="Ссылка / URL" onChange={e=>patch('assets',a.id,{url:e.target.value})}/></div><button className="remove" onClick={()=>update('assets',data.assets.filter(x=>x.id!==a.id))}>Удалить</button></article>)}</div></section>}
 <footer>PIXEL SQUAD STUDIO <span>Данные проекта синхронизируются с сервером.</span></footer></main></div>;
 }
 createRoot(document.getElementById('root')).render(<App/>);
