@@ -143,7 +143,7 @@ async function callTextProvider(provider, prompt) {
   if (provider === 'cloudflare') {
     if (!process.env.CLOUDFLARE_API_TOKEN || !process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error('Cloudflare Workers AI не настроен');
     const selected = model || '@cf/meta/llama-3.1-8b-instruct';
-    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + '/ai/run/' + selected.replace(/^\\/+/, ''), {
+    const response = await fetch('https://api.cloudflare.com/client/v4/accounts/' + encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID) + '/ai/run/' + selected.split('/').filter(Boolean).join('/'), {
       method: 'POST', headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
       body: JSON.stringify({ messages: [{ role: 'system', content: 'You are a professional comic book writer. Return useful, structured creative text.' }, { role: 'user', content: prompt }] }),
       signal: AbortSignal.timeout(90000)
