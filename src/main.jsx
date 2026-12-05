@@ -64,7 +64,26 @@ function App() {
       setNotice('Полный сценарий из '+parsed.scenes.length+' сцен создан ('+result.provider+'). Проверь реплики и визуальные гэги.');
     }catch(e){setError('Не удалось написать сценарий: '+e.message)}finally{setAiBusy('')}
   }
-  async function generateFramesFromStory(){setAiBusy('breakdown');setError('');try{const prompt=['Convert this episode into 6-10 sequential visual comic panels. Title: '+story.title,'Synopsis: '+story.summary,'Cast: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('\n'),'Return ONLY valid JSON array of objects {"description":"...","duration":3}. Each panel is one drawable visual moment with character action, emotion and background. No dialogue text. Write descriptions in Russian.'].join('\n\n');const result=await requestText('scene_breakdown',prompt);const clean=result.text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');const frames=JSON.parse(clean);if(!Array.isArray(frames)||!frames.length)throw Error('Модель не вернула список кадров');update('frames',frames.slice(0,12).map(f=>({id:crypto.randomUUID(),description:String(f.description||''),duration:Math.max(1,Math.min(30,Number(f.duration)||3)),imageUrl:''})));setPage('storyboard');setNotice('Раскадровка создана моделью '+result.provider+'.')}catch(e){setError('Не удалось разбить историю на кадры: '+e.message)}finally{setAiBusy('')}}
+  async function generateFramesFromStory(){
+    setAiBusy('breakdown');setError('');setNotice('');
+    try{
+      const prompt=[
+        'Ты — режиссёр раскадровки комиксов. Преврати сценарий ниже в последовательность выразительных кадров, которая визуально рассказывает всю историю.',
+        'Название: '+story.title,
+        'Синопсис: '+story.summary,
+        'Полный сценарий: '+(story.script||'Сценарий отсутствует. Используй синопсис и создай связную последовательность.'),
+        'Персонажи: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('\n'),
+        'Сделай 8–14 кадров. Каждый кадр — один конкретный визуальный момент, не монтаж нескольких событий. Сохраняй последовательность и причинно-следственную связь. Включи визуальные гэги и кульминацию. Реплики не помещай внутрь изображения.',
+        'Верни только JSON-массив объектов: [{"description":"подробное описание изображения на русском, композиция, персонажи, действие, эмоция, фон","duration":4,"scene":1,"shot_type":"wide"}].'
+      ].join('\n\n');
+      const result=await requestText('scene_breakdown',prompt);
+      const clean=result.text.replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'');
+      const frames=JSON.parse(clean);
+      if(!Array.isArray(frames)||!frames.length)throw Error('Модель не вернула список кадров');
+      update('frames',frames.slice(0,16).map(f=>({id:crypto.randomUUID(),description:String(f.description||''),duration:Math.max(1,Math.min(30,Number(f.duration)||3)),imageUrl:'',scene:Number(f.scene)||1,shotType:String(f.shot_type||'')})));
+      setPage('storyboard');setNotice('Раскадровка создана по полному сценарию: '+frames.length+' кадров ('+result.provider+').');
+    }catch(e){setError('Не удалось разбить сценарий на кадры: '+e.message)}finally{setAiBusy('')}
+  }
   async function improveFrameDescription(frame){setAiBusy(frame.id);setError('');try{const prompt='Rewrite as detailed Russian image-generation prompt. Preserve action and characters. Include composition, camera angle, environment, lighting, expressions and visual continuity. No text. Episode: '+story.title+'. Cast: '+data.characters.map(c=>c.name+': '+c.role+'; '+c.trait).join('; ')+'. Current panel: '+frame.description;const result=await requestText('frame_prompt',prompt);patch('frames',frame.id,{description:result.text});setNotice('Описание улучшено моделью '+result.provider+'.')}catch(e){setError(e.message)}finally{setAiBusy('')}}
   async function login(e){
     e.preventDefault();setLoggingIn(true);setLoginError('');
