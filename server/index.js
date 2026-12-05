@@ -2,7 +2,7 @@ import express from 'express';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { initializeStore, readProject, writeProject, closeStore } from './db.js';
+import { initializeStore, readProject, writeProject, saveMedia, readMedia, closeStore } from './db.js';
 
 const app = express();
 const port = Number(process.env.PORT || 3000);
@@ -46,6 +46,7 @@ app.use(express.json({ limit: '2mb' }));
 const cookieName = 'pixel_squad_session';
 const sessionTtl = 7 * 24 * 60 * 60;
 const loginAttempts = new Map();
+const imageAttempts = new Map();
 const secureEqual = (a, b) => {
   const left = Buffer.from(String(a));
   const right = Buffer.from(String(b));
@@ -92,6 +93,75 @@ app.post('/api/login', (req, res) => {
 app.post('/api/logout', (_req, res) => {
   res.setHeader('Set-Cookie', cookieName + '=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0');
   res.json({ authenticated: false });
+});
+
+app.post('/api/images/generate', requireAuth, async (req, res) => {
+  if (!process.env.OPENAI_API_KEY) {
+    return res.status(503).json({ error: 'Генерация не подключена: добавьте OPENAI_API_KEY в настройки сервера Render.' });
+  }
+  const ip = req.ip;
+  const now = Date.now();
+  const recent = (imageAttempts.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (recent.length >= 4) return res.status(429).json({ error: 'Лимит генераций: 4 изображения за 10 минут. Попробуйте позже.' });
+  const frameId = String(req.body?.frameId || '');
+  if (!frameId || frameId.length > 100) return res.status(400).json({ error: 'Укажите кадр для генерации.' });
+  try {
+    const project = await readProject();
+    const frame = project?.frames?.find(item => item.id === frameId);
+    if (!frame) return res.status(404).json({ error: 'Кадр не найден.' });
+    const story = project.stories?.[0];
+    const cast = (project.characters || []).map(c => `${c.name}: ${c.role}; ${c.trait}`).join('\n');
+    const prompt = [
+      'Create a polished, expressive, family-friendly comic illustration for a short animated comedy.',
+      'Visual direction: premium stylized 3D animation, clean cinematic composition, soft studio-quality lighting, readable silhouettes, vibrant but tasteful colors.',
+      'No speech bubbles, no captions, no lettering, no watermark. Single image, not a page or collage',
+      story?.title ? 'Episode: ' + story.title : '',
+      cast ? 'Character continuity guide (use only characters relevant to this frame):\n' + cast : '',
+      'Frame description: ' + String(frame.description || '').slice(0, 1800)
+    ].filter(Boolean).join('\n\n');
+    recent.push(now);
+    imageAttempts.set(ip, recent);
+    const response = await fetch('https://api.openai.com/v1/images/generations', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-1',
+        prompt,
+        size: '1024x1024',
+        quality: 'medium',
+        output_format: 'png'
+      })
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      console.error('Image provider returned status', response.status, result.error?.code || result.error?.type || 'provider_error');
+      return res.status(response.status === 429 ? 429 : 502).json({ error: result.error?.message || 'Не удалось сгенерировать изображение. Проверьте настройки API и доступ к модели.' });
+    }
+    const encoded = result.data?.[0]?.b64_json;
+    if (!encoded) return res.status(502).json({ error: 'Модель не вернула изображение.' });
+    const buffer = Buffer.from(encoded, 'base64');
+    if (!buffer.length || buffer.length > 12 * 1024 * 1024) return res.status(502).json({ error: 'Размер изображения не поддерживается.' });
+    const mediaId = crypto.randomUUID();
+    await saveMedia(mediaId, 'image/png', buffer);
+    res.json({ imageUrl: '/api/media/' + mediaId });
+  } catch (error) {
+    console.error('Image generation failed:', error.message);
+    res.status(500).json({ error: 'Ошибка генерации или сохранения изображения.' });
+  }
+});
+
+app.get('/api/media/:id', requireAuth, async (req, res) => {
+  if (!/^[0-9a-f-]{36}$/i.test(req.params.id)) return res.status(404).end();
+  try {
+    const media = await readMedia(req.params.id);
+    if (!media) return res.status(404).end();
+    res.set('Content-Type', media.mimeType);
+    res.set('Cache-Control', 'private, max-age=31536000, immutable');
+    res.send(media.data);
+  } catch (error) {
+    console.error('Media read failed:', error.message);
+    res.status(500).end();
+  }
 });
 
 app.get('/api/project', requireAuth, async (_req, res, next) => {
