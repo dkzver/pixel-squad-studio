@@ -96,9 +96,12 @@ app.post('/api/logout', (_req, res) => {
 });
 
 app.post('/api/images/generate', requireAuth, async (req, res) => {
-  if (!process.env.OPENAI_API_KEY) {
-    return res.status(503).json({ error: 'Генерация не подключена: добавьте OPENAI_API_KEY в настройки сервера Render.' });
-  }
+  const provider = String(req.body?.provider || 'openai');
+  if (!['openai', 'cloudflare'].includes(provider)) return res.status(400).json({ error: 'Выберите серверного провайдера.' });
+  const missing = provider === 'openai' ? !process.env.OPENAI_API_KEY : (!process.env.CLOUDFLARE_ACCOUNT_ID || !process.env.CLOUDFLARE_API_TOKEN);
+  if (missing) return res.status(503).json({ error: provider === 'cloudflare'
+    ? 'Cloudflare не подключён: задайте CLOUDFLARE_ACCOUNT_ID и CLOUDFLARE_API_TOKEN в Render.'
+    : 'OpenAI не подключён: задайте OPENAI_API_KEY в Render.' });
   const ip = req.ip;
   const now = Date.now();
   const recent = (imageAttempts.get(ip) || []).filter(t => now - t < 10 * 60 * 1000);
@@ -114,36 +117,54 @@ app.post('/api/images/generate', requireAuth, async (req, res) => {
     const prompt = [
       'Create a polished, expressive, family-friendly comic illustration for a short animated comedy.',
       'Visual direction: premium stylized 3D animation, clean cinematic composition, soft studio-quality lighting, readable silhouettes, vibrant but tasteful colors.',
-      'No speech bubbles, no captions, no lettering, no watermark. Single image, not a page or collage',
+      'No speech bubbles, no captions, no lettering, no watermark. Single image, not a page or collage.',
       story?.title ? 'Episode: ' + story.title : '',
       cast ? 'Character continuity guide (use only characters relevant to this frame):\n' + cast : '',
       'Frame description: ' + String(frame.description || '').slice(0, 1800)
     ].filter(Boolean).join('\n\n');
     recent.push(now);
     imageAttempts.set(ip, recent);
-    const response = await fetch('https://api.openai.com/v1/images/generations', {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare',
-        prompt,
-        size: '1024x1024',
-        quality: 'medium',
-        output_format: 'png'
-      })
-    });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) {
-      console.error('Image provider returned status', response.status, result.error?.code || result.error?.type || 'provider_error');
-      return res.status(response.status === 429 ? 429 : 502).json({ error: result.error?.message || 'Не удалось сгенерировать изображение. Проверьте настройки API и доступ к модели.' });
+    let response, encoded, mimeType = 'image/png';
+    if (provider === 'cloudflare') {
+      const account = encodeURIComponent(process.env.CLOUDFLARE_ACCOUNT_ID);
+      const model = process.env.CLOUDFLARE_IMAGE_MODEL || '@cf/black-forest-labs/flux-1-schnell';
+      response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${encodeURIComponent(model)}`, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + process.env.CLOUDFLARE_API_TOKEN, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: prompt.slice(0, 2048), steps: 4 })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || result.success === false) {
+        console.error('Cloudflare image provider returned status', response.status, result.errors?.[0]?.code || 'provider_error');
+        return res.status(response.status === 429 ? 429 : 502).json({ error: result.errors?.[0]?.message || 'Cloudflare не смог сгенерировать изображение. Проверьте лимит и токен.' });
+      }
+      encoded = result.result?.image;
+      mimeType = 'image/jpeg';
+    } else {
+      response = await fetch('https://api.openai.com/v1/images/generations', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + process.env.OPENAI_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: process.env.OPENAI_IMAGE_MODEL || 'gpt-image-2.6-flare',
+          prompt,
+          size: '1024x1024',
+          quality: 'medium',
+          output_format: 'png'
+        })
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        console.error('OpenAI image provider returned status', response.status, result.error?.code || result.error?.type || 'provider_error');
+        return res.status(response.status === 429 ? 429 : 502).json({ error: result.error?.message || 'OpenAI не смог сгенерировать изображение. Проверьте API и доступ к модели.' });
+      }
+      encoded = result.data?.[0]?.b64_json;
     }
-    const encoded = result.data?.[0]?.b64_json;
-    if (!encoded) return res.status(502).json({ error: 'Модель не вернула изображение.' });
+    if (!encoded || typeof encoded !== 'string') return res.status(502).json({ error: 'Модель не вернула изображение.' });
     const buffer = Buffer.from(encoded, 'base64');
     if (!buffer.length || buffer.length > 12 * 1024 * 1024) return res.status(502).json({ error: 'Размер изображения не поддерживается.' });
     const mediaId = crypto.randomUUID();
-    await saveMedia(mediaId, 'image/png', buffer);
-    res.json({ imageUrl: '/api/media/' + mediaId });
+    await saveMedia(mediaId, mimeType, buffer);
+    res.json({ imageUrl: '/api/media/' + mediaId, provider });
   } catch (error) {
     console.error('Image generation failed:', error.message);
     res.status(500).json({ error: 'Ошибка генерации или сохранения изображения.' });
